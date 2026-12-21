@@ -1,0 +1,20 @@
+{
+  "name": "runcat-game",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "runcat · 酷跑小猫 — 儿童浏览器 3D 跑酷游戏",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "verify": "node scripts/verify.mjs"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1",
+    "vite": "^8.4.5"
+  }
+}
