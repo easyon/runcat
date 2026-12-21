@@ -233,4 +233,13 @@ export class Level {
     }
     return best ? { x: Number(best.x.toFixed(2)), y: Number(best.y.toFixed(2)), z: Number(best.z.toFixed(2)) } : null;
   }
+
+  /** 调试 / 自动化验证用：当前正被磁铁吸过来的星星数量 */
+  pulledStarCount() {
+    let count = 0;
+    for (const s of this.entities.starPool) {
+      if (s.active && s.pulled) count++;
+    }
+    return count;
+  }
 }

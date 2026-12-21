@@ -3,8 +3,10 @@
  * 无头浏览器验收脚本：
  *   npm run build && npm run verify
  *
- * 覆盖：开始界面 → 点击开始 → 空格跳跃 → 收集星星得分 → 越过障碍不掉心 →
- * 撞击扣心 → 爱心耗尽结束 → 一键重开 → 画布点击跳跃 → 移动端（触屏按钮 / 滑动 / 竖屏）。
+ * 覆盖：开始界面 → 点击开始 → 键盘静音 / 空格跳跃 → 收集星星得分 → 越过三种障碍 →
+ * 磁铁吸星 → 撞击扣心 → 爱心耗尽结束 → 分数一致性 → 一键重开 / 键盘重开 →
+ * 点击画面跳跃 → 窗口缩放 → 移动端（触屏按钮 / 滑动 / 竖屏 / 画质降级）→
+ * 窄屏 HUD 溢出探测；同时断言控制台 0 error / 0 warning。
  * 截图输出到 game/docs/screenshots/。
  */
 import { spawn } from 'node:child_process';
@@ -94,17 +96,24 @@ async function startPreviewServer() {
   return child;
 }
 
-function attachErrorCollectors(page) {
+function attachConsoleCollectors(page) {
   const errors = [];
+  const warnings = [];
   page.on('console', (msg) => {
     if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+    else if (msg.type() === 'warning') warnings.push(`console.warn: ${msg.text()}`);
   });
   page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
   page.on('requestfailed', (req) => {
     const failure = req.failure()?.errorText || 'failed';
     if (failure !== 'net::ERR_ABORTED') errors.push(`requestfailed: ${req.url()} (${failure})`);
   });
-  return errors;
+  return { errors, warnings };
+}
+
+function checkConsole(label, { errors, warnings }) {
+  const all = [...errors, ...warnings];
+  check(`${label}控制台 0 error / 0 warning`, all.length === 0, all.slice(0, 3).join(' | '));
 }
 
 const getState = (page) => page.evaluate(() => (window.__runcat ? window.__runcat.state() : null));
@@ -124,6 +133,20 @@ async function waitReady(page) {
   return waitForState(page, (s) => s.state === 'ready', { timeout: 90000, label: '进入开始界面 (ready)' });
 }
 
+async function pollPeak(page, pick, done, timeoutMs = 8000, interval = 40) {
+  let peak = 0;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const s = await getState(page);
+    if (!s) break;
+    const v = pick(s);
+    if (v > peak) peak = v;
+    if (done(s, peak)) break;
+    await page.waitForTimeout(interval);
+  }
+  return peak;
+}
+
 // ---------- 桌面端 ----------
 async function runDesktop(browser) {
   const context = await browser.newContext({
@@ -132,11 +155,15 @@ async function runDesktop(browser) {
     locale: 'zh-CN',
   });
   const page = await context.newPage();
-  const errors = attachErrorCollectors(page);
+  const consoleLog = attachConsoleCollectors(page);
 
   await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
   const ready = await waitReady(page);
-  check('开始界面出现', ready.state === 'ready' && (await page.locator('#start-screen').isVisible()), `modelLoaded=${ready.modelLoaded}`);
+  check(
+    '开始界面出现',
+    ready.state === 'ready' && (await page.locator('#start-screen').isVisible()),
+    `modelLoaded=${ready.modelLoaded}`,
+  );
   check(
     '小猫模型加载且尺寸合理',
     ready.modelLoaded && ready.modelSize.y > 1.0 && ready.modelSize.y < 1.8,
@@ -152,6 +179,58 @@ async function runDesktop(browser) {
   await page.locator('#btn-start').click({ force: true });
   const playing = await waitForState(page, (s) => s.state === 'playing', { timeout: 15000, label: '开始游戏' });
   check('点击开始进入游戏', playing.state === 'playing' && playing.hearts === 3, `hearts=${playing.hearts}`);
+
+  // 无障碍 live region 初始文本
+  const liveInit = await page.evaluate(() => ({
+    hearts: document.getElementById('hearts-status')?.textContent,
+    heartsLive: document.getElementById('hearts-status')?.getAttribute('aria-live'),
+    scoreLive: document.getElementById('score-status')?.getAttribute('aria-live'),
+  }));
+  check(
+    '分数 / 爱心有 aria-live 文本状态',
+    liveInit.heartsLive === 'polite' &&
+      liveInit.scoreLive === 'polite' &&
+      liveInit.hearts === '剩余 3 颗爱心',
+    JSON.stringify(liveInit),
+  );
+
+  // 键盘聚焦静音按钮：Enter / Space 走原生 click，不触发跳跃
+  await page.locator('#btn-mute').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(180);
+  const muteAfterEnter = await page.evaluate(() => ({
+    text: document.getElementById('btn-mute').textContent.trim(),
+    pressed: document.getElementById('btn-mute').getAttribute('aria-pressed'),
+    stored: localStorage.getItem('runcat.muted'),
+    active: document.activeElement?.id,
+  }));
+  const sMute1 = await getState(page);
+  check(
+    '聚焦静音按钮按 Enter 可静音且不触发跳跃',
+    muteAfterEnter.text === '🔇' &&
+      muteAfterEnter.pressed === 'true' &&
+      muteAfterEnter.stored === '1' &&
+      sMute1.jumpHeight < 0.05,
+    `${JSON.stringify(muteAfterEnter)} jump=${sMute1.jumpHeight}`,
+  );
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(180);
+  const muteAfterSpace = await page.evaluate(() => ({
+    text: document.getElementById('btn-mute').textContent.trim(),
+    pressed: document.getElementById('btn-mute').getAttribute('aria-pressed'),
+    stored: localStorage.getItem('runcat.muted'),
+    active: document.activeElement?.id,
+  }));
+  const sMute2 = await getState(page);
+  check(
+    '聚焦静音按钮按 Space 可取消静音且不触发跳跃',
+    muteAfterSpace.text === '🔊' &&
+      muteAfterSpace.pressed === 'false' &&
+      muteAfterSpace.stored === '0' &&
+      sMute2.jumpHeight < 0.05,
+    `${JSON.stringify(muteAfterSpace)} jump=${sMute2.jumpHeight}`,
+  );
+  await page.locator('#btn-mute').blur();
 
   // 空格跳跃
   await page.keyboard.press('Space');
@@ -261,17 +340,21 @@ async function runDesktop(browser) {
   // 撞障碍扣心 & 观察磁铁道具：不再操作，轮询等待下一次撞击
   let magnetSeen = false;
   let magnetBadgeSeen = false;
+  let magnetPullSeen = false;
   let hitState = null;
   const hitDeadline = Date.now() + 90000;
   while (Date.now() < hitDeadline) {
     const s = await getState(page);
     if (!s) break;
-    if (s.magnetTime > 0 && !magnetSeen) {
-      magnetSeen = true;
-      magnetBadgeSeen = await page
-        .locator('#magnet-badge')
-        .evaluate((el) => el.classList.contains('show'))
-        .catch(() => false);
+    if (s.magnetTime > 0) {
+      if (!magnetSeen) {
+        magnetSeen = true;
+        magnetBadgeSeen = await page
+          .locator('#magnet-badge')
+          .evaluate((el) => el.classList.contains('show'))
+          .catch(() => false);
+      }
+      if (s.pulledStars > 0) magnetPullSeen = true;
     }
     if (s.state !== 'playing' || s.hearts < 3) {
       hitState = s;
@@ -279,8 +362,25 @@ async function runDesktop(browser) {
     }
     await page.waitForTimeout(40);
   }
+  // 如果刚好在撞击前没采样到，再多看一小会儿磁铁是否仍在吸星
+  if (magnetSeen && !magnetPullSeen) {
+    const pullDeadline = Date.now() + 3000;
+    while (Date.now() < pullDeadline && !magnetPullSeen) {
+      const s = await getState(page);
+      if (s.state !== 'playing' || s.magnetTime <= 0) break;
+      if (s.pulledStars > 0) magnetPullSeen = true;
+      await page.waitForTimeout(40);
+    }
+  }
   check('吃到磁铁道具并显示倒计时', magnetSeen && magnetBadgeSeen);
-  check('撞击障碍扣除一颗爱心', !!hitState && hitState.hearts === 2 && hitState.state === 'playing', `hearts=${hitState?.hearts}`);
+  check('磁铁能把附近的星星吸过来', magnetPullSeen);
+  check(
+    '撞击障碍扣除一颗爱心',
+    !!hitState && hitState.hearts === 2 && hitState.state === 'playing',
+    `hearts=${hitState?.hearts}`,
+  );
+  const heartsLiveAfterHit = await page.evaluate(() => document.getElementById('hearts-status')?.textContent);
+  check('爱心扣减同步到无障碍文本', heartsLiveAfterHit === '剩余 2 颗爱心', `text=${heartsLiveAfterHit}`);
 
   // 继续不操作直到游戏结束
   const overState = await waitForState(page, (s) => s.state === 'gameover', { timeout: 120000, label: '爱心耗尽结束' });
@@ -288,7 +388,26 @@ async function runDesktop(browser) {
   await page.waitForTimeout(500);
   const overVisible = await page.locator('#gameover-screen').isVisible();
   const finalScoreText = await page.locator('#final-score').textContent();
-  check('结束界面展示得分', overVisible && Number(finalScoreText) === overState.score, `显示=${finalScoreText} 实际=${overState.score}`);
+  check(
+    '结束界面展示得分',
+    overVisible && Number(finalScoreText) === overState.score,
+    `显示=${finalScoreText} 实际=${overState.score}`,
+  );
+  const finalBestText = await page.locator('#final-best').textContent();
+  const overExtra = await page.evaluate(() => ({
+    storedBest: Number(localStorage.getItem('runcat.best') || 0),
+    status: document.getElementById('gameover-status')?.textContent || '',
+    heartsLive: document.getElementById('hearts-status')?.textContent || '',
+  }));
+  check(
+    '结束得分、最高分、内部状态与 localStorage 完全一致',
+    Number(finalBestText) === overState.best &&
+      overState.best === Math.max(overState.score, overState.best) &&
+      overExtra.storedBest === overState.best &&
+      overExtra.status.includes(String(overState.score)) &&
+      overExtra.heartsLive === '爱心用完了，游戏结束',
+    `best 显示=${finalBestText} 状态=${overState.best} 存储=${overExtra.storedBest} status=${overExtra.status}`,
+  );
   await page.screenshot({ path: path.join(SHOT_DIR, '03-gameover.png') });
 
   // 一键重开
@@ -307,14 +426,12 @@ async function runDesktop(browser) {
 
   // 画布点击 = 跳跃
   await page.mouse.click(640, 560);
-  let clickJump = 0;
-  const clickDeadline = Date.now() + 8000;
-  while (Date.now() < clickDeadline) {
-    const s = await getState(page);
-    if (s && s.jumpHeight > clickJump) clickJump = s.jumpHeight;
-    if (clickJump > 0.5) break;
-    await page.waitForTimeout(40);
-  }
+  const clickJump = await pollPeak(
+    page,
+    (s) => s.jumpHeight,
+    (s, peak) => peak > 0.5,
+    8000,
+  );
   check('点击画面也能跳跃', clickJump > 0.5, `jumpHeight=${clickJump.toFixed(2)}`);
 
   // 窗口缩放不破版
@@ -332,13 +449,35 @@ async function runDesktop(browser) {
   });
   check(
     '窗口缩放后画布跟随且无横向溢出',
-    Math.abs(resized.canvasW - resized.innerW) <= 2 && Math.abs(resized.canvasH - resized.innerH) <= 2 && !resized.overflowX,
+    Math.abs(resized.canvasW - resized.innerW) <= 2 &&
+      Math.abs(resized.canvasH - resized.innerH) <= 2 &&
+      !resized.overflowX,
     JSON.stringify(resized),
   );
+  await page.setViewportSize({ width: 1280, height: 720 });
 
-  check('桌面端无控制台报错', errors.length === 0, errors.slice(0, 3).join(' | '));
+  // 第二次跑到结束，验证「聚焦按钮 + Enter」键盘重开（不再点鼠标）
+  await waitForState(page, (s) => s.state === 'gameover', { timeout: 120000, label: '第二次结束（键盘重开）' });
+  await page.waitForTimeout(300);
+  await page.locator('#btn-restart').focus();
+  const focusedId = await page.evaluate(() => document.activeElement?.id);
+  await page.keyboard.press('Enter');
+  const kbRestarted = await waitForState(page, (s) => s.state === 'playing' && s.hearts === 3, {
+    timeout: 15000,
+    label: '键盘重开',
+  });
+  check(
+    '聚焦「再跑一次！」按 Enter 可键盘重开',
+    focusedId === 'btn-restart' && kbRestarted.state === 'playing' && kbRestarted.hearts === 3,
+    `focus=${focusedId} state=${kbRestarted.state}`,
+  );
+  // 键盘重开后焦点回到页面，空格仍可跳跃
+  await page.keyboard.press('Space');
+  const kbJump = await pollPeak(page, (s) => s.jumpHeight, (s, peak) => peak > 0.5, 8000);
+  check('键盘重开后按空格仍能跳跃', kbJump > 0.5, `jumpHeight=${kbJump.toFixed(2)}`);
+
+  checkConsole('桌面端', consoleLog);
   await context.close();
-  return errors;
 }
 
 // ---------- 移动端（触屏 / 竖屏） ----------
@@ -351,34 +490,61 @@ async function runMobile(browser) {
     locale: 'zh-CN',
   });
   const page = await context.newPage();
-  const errors = attachErrorCollectors(page);
+  const consoleLog = attachConsoleCollectors(page);
 
   await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
   const ready = await waitReady(page);
   check('移动端竖屏进入开始界面', ready.state === 'ready' && (await page.locator('#btn-start').isVisible()));
   const noOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
   check('竖屏无横向溢出 / 破版', noOverflow);
+
+  const viewportMeta = await page.evaluate(() => ({
+    content: document.querySelector('meta[name="viewport"]')?.getAttribute('content') || '',
+    maxScale: window.visualViewport ? Math.max(window.visualViewport.scale, 1) : 1,
+  }));
+  check(
+    '允许用户缩放（未禁用 viewport 缩放）',
+    !/user-scalable\s*=\s*no/i.test(viewportMeta.content) && !/maximum-scale/i.test(viewportMeta.content),
+    viewportMeta.content,
+  );
   await page.waitForTimeout(700);
   await page.screenshot({ path: path.join(SHOT_DIR, '04-mobile-start.png') });
 
   await page.locator('#btn-start').tap({ force: true });
-  await waitForState(page, (s) => s.state === 'playing', { timeout: 15000, label: '移动端开始游戏' });
+  const mobilePlaying = await waitForState(page, (s) => s.state === 'playing', {
+    timeout: 15000,
+    label: '移动端开始游戏',
+  });
+  check(
+    '移动端自动降级画质（DPR 上限 / 阴影贴图缩小）',
+    (mobilePlaying.quality === 'medium' || mobilePlaying.quality === 'low') &&
+      mobilePlaying.pixelRatio <= 1.5 &&
+      mobilePlaying.shadowMapSize <= 1024,
+    `quality=${mobilePlaying.quality} dpr=${mobilePlaying.pixelRatio} shadow=${mobilePlaying.shadowMapSize}`,
+  );
   const controlsVisible = await page.locator('#btn-jump').isVisible();
   check('触屏模式下显示跳跃 / 滑铲大按钮', controlsVisible);
+  const touchSize = await page.evaluate(() => {
+    const ids = ['btn-jump', 'btn-slide', 'btn-mute'];
+    return Object.fromEntries(
+      ids.map((id) => {
+        const r = document.getElementById(id).getBoundingClientRect();
+        return [id, { w: Math.round(r.width), h: Math.round(r.height) }];
+      }),
+    );
+  });
+  check(
+    '移动端触控目标均 ≥ 44px',
+    Object.values(touchSize).every((r) => r.w >= 44 && r.h >= 44),
+    JSON.stringify(touchSize),
+  );
 
   // 触屏按钮跳跃
   await page.locator('#btn-jump').tap({ force: true });
-  let maxJump = 0;
-  const deadline = Date.now() + 10000;
-  while (Date.now() < deadline) {
-    const s = await getState(page);
-    if (s && s.jumpHeight > maxJump) maxJump = s.jumpHeight;
-    if (maxJump > 0.5) break;
-    await page.waitForTimeout(40);
-  }
+  const maxJump = await pollPeak(page, (s) => s.jumpHeight, (s, peak) => peak > 0.5, 10000);
   check('点击触屏“跳跃”按钮能跳', maxJump > 0.5, `jumpHeight=${maxJump.toFixed(2)}`);
 
-  // 等落地，再测下滑 / 上滑手势
+  // 等落地，再测上滑手势
   await waitForState(page, (s) => s.grounded, { timeout: 10000, label: '落地' });
   await page.evaluate(() => {
     const c = document.getElementById('game-canvas');
@@ -441,9 +607,146 @@ async function runMobile(browser) {
   check('画布下滑手势能触发滑铲', slid);
   await page.screenshot({ path: path.join(SHOT_DIR, '05-mobile-playing.png') });
 
-  check('移动端无控制台报错', errors.length === 0, errors.slice(0, 3).join(' | '));
+  checkConsole('移动端', consoleLog);
   await context.close();
-  return errors;
+}
+
+// ---------- 窄屏 HUD 溢出探测（320 / 360 宽，连击 + 磁铁 + 5 位数分数同时出现） ----------
+async function runNarrowHudProbe(browser) {
+  const context = await browser.newContext({
+    viewport: { width: 360, height: 640 },
+    deviceScaleFactor: 2,
+    locale: 'zh-CN',
+  });
+  const page = await context.newPage();
+  const consoleLog = attachConsoleCollectors(page);
+
+  await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+  const ready = await waitReady(page);
+  check(
+    '窄屏自动切到低画质档（DPR / 阴影 / 抗锯齿降级）',
+    ready.quality === 'low' && ready.pixelRatio <= 1.25 && ready.shadowMapSize <= 512,
+    `quality=${ready.quality} dpr=${ready.pixelRatio} shadow=${ready.shadowMapSize}`,
+  );
+  await page.locator('#btn-start').click({ force: true });
+  await waitForState(page, (s) => s.state === 'playing', { timeout: 15000, label: '窄屏开始游戏' });
+
+  const injectWorstCase = () =>
+    page.evaluate(() => {
+      document.getElementById('combo-badge').classList.add('show');
+      document.getElementById('magnet-badge').classList.add('show');
+      document.getElementById('combo-text').textContent = '连击 ×5';
+      document.getElementById('score-value').textContent = '99999';
+    });
+
+  // 注入最坏情况（连击 + 磁铁 + 5 位分数）后立刻在同一个 JS 任务里量尺寸，
+  // 避免游戏下一帧把分数改回去导致测到的是 1 位数。
+  const measure = () =>
+    page.evaluate(() => {
+      document.getElementById('combo-badge').classList.add('show');
+      document.getElementById('magnet-badge').classList.add('show');
+      document.getElementById('combo-text').textContent = '连击 ×5';
+      document.getElementById('score-value').textContent = '99999';
+      const rect = (el) => {
+        const b = el.getBoundingClientRect();
+        return {
+          left: Math.round(b.left),
+          right: Math.round(b.right),
+          top: Math.round(b.top),
+          bottom: Math.round(b.bottom),
+          width: Math.round(b.width),
+          height: Math.round(b.height),
+        };
+      };
+      const mute = rect(document.getElementById('btn-mute'));
+      const score = rect(document.querySelector('.score-box'));
+      const best = rect(document.querySelector('.best-line'));
+      const hearts = rect(document.getElementById('hearts'));
+      const combo = rect(document.getElementById('combo-badge'));
+      const magnet = rect(document.getElementById('magnet-badge'));
+      return {
+        innerW: window.innerWidth,
+        innerH: window.innerHeight,
+        mute,
+        score,
+        best,
+        hearts,
+        combo,
+        magnet,
+        scoreTextAtMeasure: document.getElementById('score-value').textContent,
+        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+      };
+    });
+
+  const judge = (m) => {
+    const leftRight = Math.max(m.hearts.right, m.combo.right, m.magnet.right);
+    const rightLeft = Math.min(m.score.left, m.best.left, m.mute.left);
+    const safe = 8;
+    return {
+      ok:
+        m.mute.right <= m.innerW - safe &&
+        m.mute.left >= 0 &&
+        m.mute.top >= 0 &&
+        m.mute.width >= 44 &&
+        m.mute.height >= 44 &&
+        leftRight <= rightLeft - 2 &&
+        m.score.right <= m.innerW - safe &&
+        !m.overflowX,
+      detail: `mute=[${m.mute.left},${m.mute.right}] vw=${m.innerW} leftMax=${leftRight} rightMin=${rightLeft} muteSize=${m.mute.width}x${m.mute.height} overflowX=${m.overflowX}`,
+    };
+  };
+
+  await injectWorstCase();
+  const m360 = await measure();
+  const j360 = judge(m360);
+  await page.screenshot({ path: path.join(SHOT_DIR, '06-narrow-hud-360.png') });
+  check(
+    '360 宽 HUD 连击 + 磁铁 + 5 位分数不裁切静音按钮',
+    j360.ok && m360.scoreTextAtMeasure === '99999',
+    j360.detail,
+  );
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.waitForTimeout(300);
+  const m320 = await measure();
+  const j320 = judge(m320);
+  await page.screenshot({ path: path.join(SHOT_DIR, '06b-narrow-hud-320.png') });
+  check(
+    '320 宽 HUD 连击 + 磁铁 + 5 位分数不裁切静音按钮',
+    j320.ok && m320.scoreTextAtMeasure === '99999',
+    j320.detail,
+  );
+
+  // 手机横屏（844×390）：开始卡片不超出视口，主按钮触控高度 ≥ 44px
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+  await waitReady(page);
+  await page.waitForTimeout(400);
+  const landscape = await page.evaluate(() => {
+    const card = document.querySelector('.start-card').getBoundingClientRect();
+    const btn = document.getElementById('btn-start').getBoundingClientRect();
+    return {
+      innerW: window.innerWidth,
+      innerH: window.innerHeight,
+      cardTop: Math.round(card.top),
+      cardBottom: Math.round(card.bottom),
+      btnW: Math.round(btn.width),
+      btnH: Math.round(btn.height),
+      overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+    };
+  });
+  await page.screenshot({ path: path.join(SHOT_DIR, '07-landscape-start.png') });
+  check(
+    '844×390 横屏开始卡片不超出视口且主按钮 ≥ 44px',
+    landscape.cardTop >= 0 &&
+      landscape.cardBottom <= landscape.innerH &&
+      landscape.btnH >= 44 &&
+      !landscape.overflowX,
+    JSON.stringify(landscape),
+  );
+
+  checkConsole('窄屏 / 横屏探测页', consoleLog);
+  await context.close();
 }
 
 // ---------- 入口 ----------
@@ -466,6 +769,7 @@ try {
   const t0 = Date.now();
   await runDesktop(browser);
   await runMobile(browser);
+  await runNarrowHudProbe(browser);
   console.log(`[verify] 用时 ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 } catch (err) {
   console.error('[verify] 运行失败:', err);

@@ -8,6 +8,9 @@ export class UI {
     this.app = document.getElementById('app');
     this.hud = document.getElementById('hud');
     this.heartsEl = document.getElementById('hearts');
+    this.heartsStatus = document.getElementById('hearts-status');
+    this.scoreStatus = document.getElementById('score-status');
+    this.gameoverStatus = document.getElementById('gameover-status');
     this.scoreValue = document.getElementById('score-value');
     this.bestValue = document.getElementById('best-value');
     this.comboBadge = document.getElementById('combo-badge');
@@ -50,6 +53,7 @@ export class UI {
       magnetPct: -1,
       best: -1,
     };
+    this._lastScoreAnnounce = 0;
   }
 
   bindHandlers({ onStart, onRestart, onMute }) {
@@ -64,15 +68,19 @@ export class UI {
       restart.blur();
       onRestart();
     });
-    this.btnMute.addEventListener('click', () => {
+    this.btnMute.addEventListener('click', (e) => {
       const muted = onMute();
       this.setMuted(muted);
+      // 鼠标 / 触摸点完把焦点还给页面，之后按空格仍是跳跃；
+      // 键盘（Enter / Space 触发 click，detail 为 0）保留焦点，方便连续切换。
+      if (e.detail > 0) this.btnMute.blur();
     });
   }
 
   setMuted(muted) {
     this.btnMute.textContent = muted ? '🔇' : '🔊';
     this.btnMute.setAttribute('aria-label', muted ? '打开声音' : '关闭声音');
+    this.btnMute.setAttribute('aria-pressed', String(muted));
     this.btnMute.title = muted ? '打开声音' : '关闭声音';
   }
 
@@ -104,6 +112,7 @@ export class UI {
     this.finalScore.textContent = String(score);
     this.finalBest.textContent = String(best);
     this.newBest.classList.toggle('hidden', !newBest);
+    this.gameoverStatus.textContent = `游戏结束，本次得分 ${score}，最高分 ${best}${newBest ? '，是新纪录' : ''}`;
     this.setState('gameover');
   }
 
@@ -115,9 +124,13 @@ export class UI {
     this._cache.magnetShown = false;
     this._cache.magnetPct = -1;
     this._cache.best = -1;
+    this._lastScoreAnnounce = 0;
     this.heartsEl.classList.remove('shake');
     this.comboBadge.classList.remove('show');
     this.magnetBadge.classList.remove('show');
+    this.heartsStatus.textContent = `剩余 ${CONFIG.hearts} 颗爱心`;
+    this.scoreStatus.textContent = '当前得分 0';
+    this.gameoverStatus.textContent = '';
     this.updateHud({ score: 0, hearts: CONFIG.hearts, combo: 0, comboMult: 1, magnetTime: 0, best });
   }
 
@@ -126,6 +139,12 @@ export class UI {
     if (score !== c.score) {
       this.scoreValue.textContent = String(score);
       c.score = score;
+      // 分数每帧都在涨，live region 做节流，避免刷屏
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (score > 0 && now - this._lastScoreAnnounce >= 1200) {
+        this.scoreStatus.textContent = `当前得分 ${score}`;
+        this._lastScoreAnnounce = now;
+      }
     }
     if (best !== c.best) {
       this.bestValue.textContent = String(best);
@@ -139,6 +158,7 @@ export class UI {
         this.heartsEl.classList.add('shake');
       }
       this.heartEls.forEach((el, i) => el.classList.toggle('lost', i >= hearts));
+      this.heartsStatus.textContent = hearts > 0 ? `剩余 ${hearts} 颗爱心` : '爱心用完了，游戏结束';
       c.hearts = hearts;
     }
     if (combo !== c.combo) {

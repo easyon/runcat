@@ -2,10 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
-    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#7fd6ff" />
     <link
       rel="icon"
@@ -20,12 +17,15 @@
 
       <div id="hud" class="hud">
         <div class="hud-left">
-          <div id="hearts" class="hearts" aria-label="剩余爱心"></div>
+          <div id="hearts" class="hearts" aria-hidden="true"></div>
+          <span id="hearts-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"
+            >剩余 3 颗爱心</span
+          >
           <div id="combo-badge" class="badge combo-badge">
             <span aria-hidden="true">🔥</span><span id="combo-text">连击 ×2</span>
           </div>
           <div id="magnet-badge" class="badge magnet-badge">
-            <span aria-hidden="true">🧲</span><span>磁力时间</span>
+            <span aria-hidden="true">🧲</span><span class="magnet-label">磁力时间</span>
             <span class="magnet-bar"><span id="magnet-bar-fill"></span></span>
           </div>
         </div>
@@ -36,8 +36,18 @@
               <span id="score-value">0</span>
             </div>
             <div class="best-line">最高 <span id="best-value">0</span></div>
+            <span id="score-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"
+              >当前得分 0</span
+            >
           </div>
-          <button id="btn-mute" class="icon-btn" type="button" aria-label="关闭声音" title="关闭声音">
+          <button
+            id="btn-mute"
+            class="icon-btn"
+            type="button"
+            aria-label="关闭声音"
+            aria-pressed="false"
+            title="关闭声音"
+          >
             🔊
           </button>
         </div>
@@ -54,17 +64,23 @@
         </button>
       </div>
 
-      <section id="start-screen" class="overlay overlay-start">
+      <section
+        id="start-screen"
+        class="overlay overlay-start"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="game-title"
+      >
         <div class="card start-card">
           <div class="title-wrap">
             <span class="title-emoji" aria-hidden="true">🐱</span>
-            <h1 class="game-title">酷跑小猫</h1>
+            <h1 id="game-title" class="game-title">酷跑小猫</h1>
             <p class="subtitle">Running Kitten</p>
           </div>
-          <p class="tagline">跳过小积木，滑过彩虹帘，帮小猫收集亮晶晶的小星星吧！</p>
+          <p class="tagline">跳过小积木和小水坑，滑过彩虹帘，帮小猫收集亮晶晶的小星星吧！</p>
           <div class="howto">
-            <span class="howto-chip"><b>空格 / ↑ / 点击</b> 跳跃</span>
-            <span class="howto-chip"><b>↓ / 下滑</b> 滑铲</span>
+            <span class="howto-chip"><b>空格 / ↑ / W / 点击</b> 跳跃</span>
+            <span class="howto-chip"><b>↓ / S / 下滑</b> 滑铲</span>
             <span class="howto-chip"><b>手机</b> 上滑 / 下滑</span>
           </div>
           <button id="btn-start" class="btn" type="button">开始奔跑！</button>
@@ -72,10 +88,16 @@
         </div>
       </section>
 
-      <section id="gameover-screen" class="overlay hidden">
+      <section
+        id="gameover-screen"
+        class="overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="over-title"
+      >
         <div class="card over-card">
           <div class="over-emoji" aria-hidden="true">😺</div>
-          <h2 class="over-title">跑得真棒！</h2>
+          <h2 id="over-title" class="over-title">跑得真棒！</h2>
           <p class="over-sub">小猫跑累了，休息一下再来玩吧～</p>
           <div class="result-row">
             <div class="result-item">
@@ -88,6 +110,7 @@
             </div>
           </div>
           <p id="new-best" class="new-best hidden">🎉 新纪录！</p>
+          <p id="gameover-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
           <button id="btn-restart" class="btn" type="button">再跑一次！</button>
         </div>
       </section>
@@ -95,8 +118,8 @@
       <section id="loading-screen" class="overlay">
         <div class="card loading-card">
           <div class="loading-cat" aria-hidden="true">🐱</div>
-          <p id="loading-text" class="loading-text">正在叫醒小猫…</p>
-          <div class="loading-bar"><span id="loading-fill"></span></div>
+          <p id="loading-text" class="loading-text" role="status" aria-live="polite">正在叫醒小猫…</p>
+          <div class="loading-bar" aria-hidden="true"><span id="loading-fill"></span></div>
         </div>
       </section>
 

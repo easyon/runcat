@@ -3,7 +3,17 @@
  * - 键盘：空格 / ↑ / W / Enter = primary，↓ / S = slide
  * - 画布：点击 / 轻触 / 上滑 = primary，下滑 = slide
  * - 触屏按钮：跳跃 / 滑铲
+ *
+ * 当焦点在 button 等可交互控件上时不抢占按键，让原生 Enter / Space 激活生效
+ * （例如键盘切换静音、结束界面用键盘按「再跑一次！」）。
  */
+const INTERACTIVE_SELECTOR =
+  'button, a[href], input, select, textarea, [contenteditable=""], [contenteditable="true"], [role="button"]';
+
+function isInteractiveTarget(target) {
+  return target instanceof Element && !!target.closest(INTERACTIVE_SELECTOR);
+}
+
 export function createInput({ canvas, onAction, onFirstGesture }) {
   let gestureSeen = false;
   const fire = (action) => {
@@ -15,6 +25,7 @@ export function createInput({ canvas, onAction, onFirstGesture }) {
   };
 
   window.addEventListener('keydown', (e) => {
+    if (isInteractiveTarget(e.target)) return;
     switch (e.code) {
       case 'Space':
       case 'ArrowUp':

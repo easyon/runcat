@@ -11,8 +11,10 @@ const TRACK_CENTER_Z = -70;
  * 路沿、车道虚线、行道树、灌木和远山。
  */
 export class World {
-  constructor(scene) {
+  constructor(scene, { shadowMapSize = 2048, sceneryShadows = true } = {}) {
     this.scene = scene;
+    this.shadowMapSize = shadowMapSize;
+    this.sceneryShadows = sceneryShadows;
     this.scrollables = []; // 每个元素 {obj, wrapAt, wrapBy}
     this.clouds = [];
     this.trees = [];
@@ -104,7 +106,8 @@ export class World {
     sun.position.set(-16, 28, 4);
     sun.target.position.set(0, 0, -14);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(this.shadowMapSize, this.shadowMapSize);
+    sun.shadow.radius = 2;
     sun.shadow.camera.left = -16;
     sun.shadow.camera.right = 16;
     sun.shadow.camera.top = 34;
@@ -206,7 +209,7 @@ export class World {
       for (let i = 0; i < curbCount; i++) {
         const curb = new THREE.Mesh(curbGeo, curbMats[(i + (side > 0 ? 1 : 0)) % curbMats.length]);
         curb.position.set(side * 4.08, 0.16, 12 - i * curbSpacing);
-        curb.castShadow = true;
+        curb.castShadow = this.sceneryShadows;
         curb.receiveShadow = true;
         this.scene.add(curb);
         this.scrollables.push({ obj: curb, wrapAt: 15, wrapBy: curbTotal });
@@ -231,7 +234,7 @@ export class World {
       const g = new THREE.Group();
       const trunk = new THREE.Mesh(trunkGeo, trunkMat);
       trunk.position.y = 0.8;
-      trunk.castShadow = true;
+      trunk.castShadow = this.sceneryShadows;
       g.add(trunk);
 
       const pink = Math.random() < 0.4;
@@ -246,7 +249,7 @@ export class World {
         const b = new THREE.Mesh(blobGeo, m);
         b.position.set(bx, by, bz);
         b.scale.set(r, r * 0.92, r);
-        b.castShadow = true;
+        b.castShadow = this.sceneryShadows;
         g.add(b);
       }
       g.position.set(side * (6.0 + Math.random() * 5.5), 0, z);
@@ -272,7 +275,7 @@ export class World {
         const s = 0.35 + Math.random() * 0.4;
         bush.scale.set(s, s * 0.72, s);
         bush.position.set(side * (5.25 + Math.random() * 2.6), 0.18, 12 - i * 8 - Math.random() * 3);
-        bush.castShadow = true;
+        bush.castShadow = this.sceneryShadows;
         this.scene.add(bush);
         this.bushes.push({ obj: bush, side, span: bushSpan });
       }

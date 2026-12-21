@@ -7,6 +7,7 @@ import { World } from './world.js';
 import { Cat } from './cat.js';
 import { Effects } from './effects.js';
 import { Level } from './level.js';
+import { detectQuality } from './quality.js';
 
 /**
  * 游戏状态机：loading → ready → playing → gameover → (restart) playing。
@@ -23,18 +24,19 @@ export class Game {
     this.best = readBest();
     this.ui.setStartBest(this.best);
 
-    // ---- 渲染器 ----
+    // ---- 画质分级与渲染器 ----
+    this.quality = detectQuality();
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: this.quality.antialias,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.quality.dprCap));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     // ---- 场景 ----
     this.scene = new THREE.Scene();
@@ -42,7 +44,10 @@ export class Game {
     this.scene.add(this.camera);
     this.cameraBase = { x: 0, y: CONFIG.camera.position.y, z: CONFIG.camera.position.z };
 
-    this.world = new World(this.scene);
+    this.world = new World(this.scene, {
+      shadowMapSize: this.quality.shadowMapSize,
+      sceneryShadows: this.quality.sceneryShadows,
+    });
     this.cat = new Cat(this.scene);
     this.effects = new Effects(this.scene);
     this.level = new Level(this.scene, {
@@ -65,7 +70,8 @@ export class Game {
     this.shake = 0;
     this.dustTimer = 0;
 
-    this.clock = new THREE.Clock();
+    this.timer = new THREE.Timer();
+    this.timer.connect(document);
 
     // ---- UI 与输入 ----
     this.ui.bindHandlers({
@@ -101,8 +107,8 @@ export class Game {
       await this.cat.load((p) => this.ui.setLoadingProgress(p * 100));
       this.ui.setLoadingProgress(100);
       this._enterReady();
-      this.clock.start();
-      this.renderer.setAnimationLoop(() => this._frame());
+      this.timer.update();
+      this.renderer.setAnimationLoop((timestamp) => this._frame(timestamp));
     } catch (err) {
       console.error('[runcat] 初始化失败:', err);
       this.ui.showFatal('小猫暂时跑不起来，请刷新页面再试一次～');
@@ -169,8 +175,9 @@ export class Game {
   }
 
   // ---------- 主循环 ----------
-  _frame() {
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+  _frame(timestamp) {
+    this.timer.update(timestamp);
+    const dt = Math.min(this.timer.getDelta(), 0.05);
 
     if (this.state === 'playing') this._updatePlaying(dt);
     else if (this.state === 'ready') this._updateReady(dt);
@@ -205,12 +212,14 @@ export class Game {
       magnet: this.magnetTime > 0,
     });
     this.world.update(dt, this.speed);
-    this.level.update(dt, this.speed, this.cat, this.elapsed, this.magnetTime > 0);
+    // 先累加本帧距离分，再让 level.update 触发碰撞结算；
+    // 这样死亡帧的结束界面分数、最高分、内部状态与 HUD 完全一致。
     this.distance += this.speed * dt;
     this.scoreFloat += this.speed * dt * CONFIG.scoring.distanceRate;
+    this.level.update(dt, this.speed, this.cat, this.elapsed, this.magnetTime > 0);
     this.effects.update(dt);
     this._emitDust(dt, false);
-    this.ui.updateHud(this._hudState());
+    if (this.state === 'playing') this.ui.updateHud(this._hudState());
   }
 
   _updateGameOver(dt) {
@@ -320,6 +329,7 @@ export class Game {
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.quality.dprCap));
     this.renderer.setSize(w, h);
     const aspect = w / h;
     this.camera.aspect = aspect;
@@ -396,6 +406,10 @@ export class Game {
       invincible: this.invincible > 0,
       magnetTime: Number(this.magnetTime.toFixed(2)),
       best: this.best,
+      quality: this.quality.tier,
+      pixelRatio: Number(this.renderer.getPixelRatio().toFixed(2)),
+      shadowMapSize: this.quality.shadowMapSize,
+      pulledStars: this.level.pulledStarCount(),
       modelLoaded: this.cat.ready,
       modelSize: {
         x: Number(ms.x.toFixed(2)),
