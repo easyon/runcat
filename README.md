@@ -7,6 +7,12 @@
 - `game/` — 跑酷游戏源码（Vite + three.js）
 - `game/docs/` — 截图与自动化验收记录
 
+## 在线试玩
+
+**https://easyon.github.io/runcat/**
+
+每次推送到 `main` 时，GitHub Actions（`.github/workflows/deploy-pages.yml`）会自动安装依赖、构建 `game/` 并部署到 GitHub Pages。
+
 ## 截图
 
 | 开始界面 | 游戏进行中（跳过积木路障） |
